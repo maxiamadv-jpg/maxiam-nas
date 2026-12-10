@@ -84,27 +84,29 @@ def wait_cool():
         time.sleep(120)
 
 
-def summarize(text: str, name: str) -> str:
+def digest(text: str):
+    """Ritorna (testo_da_usare, troncato). Documenti lunghi: note per blocchi distribuiti."""
     parts = chunks(text)
     truncated = len(parts) > MAX_CHUNKS
     if truncated:
         # campiona blocchi distribuiti su TUTTO il documento (non solo l'inizio/indice)
         step = (len(parts) - 1) / (MAX_CHUNKS - 1)
         parts = [parts[round(i * step)] for i in range(MAX_CHUNKS)]
-
     if len(parts) == 1:
-        source = parts[0]
-    else:
-        notes = []
-        for i, c in enumerate(parts, 1):
-            wait_cool()
-            nc.log("watcher", f"  blocco {i}/{len(parts)}")
-            notes.append(clean(nc.chat([
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": f"Riassumi in 4-6 punti elenco le idee e i fatti principali di questa parte di documento. Se è solo un indice o un sommario, scrivi soltanto: (indice).\n\n{c}"}],
-                max_tokens=220)))
-        source = "\n".join(notes)[:CHUNK_CHARS]
+        return parts[0], False
+    notes = []
+    for i, c in enumerate(parts, 1):
+        wait_cool()
+        nc.log("watcher", f"  blocco {i}/{len(parts)}")
+        notes.append(clean(nc.chat([
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"Riassumi in 4-6 punti elenco le idee e i fatti principali di questa parte di documento. Se è solo un indice o un sommario, scrivi soltanto: (indice).\n\n{c}"}],
+            max_tokens=220)))
+    return "\n".join(n for n in notes if "(indice)" not in n)[:CHUNK_CHARS], truncated
 
+
+def summarize(text: str, name: str) -> str:
+    source, truncated = digest(text)
     wait_cool()
     prompt = (f"Documento: {name}\n\nTesto:\n{source}\n\n"
               "Produci ESATTAMENTE questo formato Markdown:\n"
@@ -117,6 +119,32 @@ def summarize(text: str, name: str) -> str:
     return out
 
 
+SOCIAL_SYSTEM = ("Sei un social media manager italiano esperto di crescita personale ed editoria. "
+                 "Scrivi in italiano naturale, coinvolgente, senza esagerazioni e senza inventare fatti che non sono nel testo.")
+
+
+def social_posts(text: str, name: str) -> str:
+    source, _ = digest(text)
+    wait_cool()
+    base = f"Contenuto di partenza ({name}):\n{source[:3000]}\n\n"
+    posts = []
+    specs = [
+        ("Instagram", "Scrivi UN post Instagram: frase d'apertura forte, 3 brevi paragrafi con qualche emoji, "
+                      "una domanda finale per i commenti, poi una riga con 15 hashtag pertinenti in italiano (mix di popolari e di nicchia).", 420),
+        ("Facebook", "Scrivi UN post Facebook più disteso (120-180 parole), tono caldo e riflessivo, "
+                     "chiusura con invito all'azione, poi 5 hashtag.", 380),
+        ("X / Threads", "Scrivi UN post breve per X/Threads: massimo 260 caratteri, incisivo, con 2-3 hashtag.", 120),
+    ]
+    for title, instr, mt in specs:
+        wait_cool()
+        nc.log("watcher", f"  post {title}")
+        posts.append(f"## {title}\n\n" + clean(nc.chat(
+            [{"role": "system", "content": SOCIAL_SYSTEM},
+             {"role": "user", "content": base + instr + " Rispondi solo con il testo del post."}],
+            max_tokens=mt, temperature_=0.7)))
+    return "\n\n".join(posts)
+
+
 def unique(dest: Path) -> Path:
     if not dest.exists():
         return dest
@@ -126,7 +154,7 @@ def unique(dest: Path) -> Path:
     return d
 
 
-def process(p: Path, archive: Path):
+def process(p: Path, archive: Path, mode: str = "riassunto"):
     t0 = time.time()
     nc.log("watcher", f"Elaboro: {p.name}")
     text = extract_text(p)
@@ -135,9 +163,10 @@ def process(p: Path, archive: Path):
     ok, why = nc.start_llama()
     if not ok:
         raise TemporaryError(why)
-    summary = summarize(text, p.name)
+    summary = social_posts(text, p.name) if mode == "social" else summarize(text, p.name)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    md = unique(archive / f"{stamp}_{p.stem}.md")
+    suffix = "_post-social" if mode == "social" else ""
+    md = unique(archive / f"{stamp}_{p.stem}{suffix}.md")
     md.write_text(
         f"# {p.name}\n\n"
         f"*Elaborato il {datetime.now():%d/%m/%Y %H:%M} · {len(text):,} caratteri · {time.time() - t0:.0f} s*\n\n"
@@ -153,9 +182,10 @@ class TemporaryError(Exception):
 
 def main():
     inbox = Path(nc.cfg("INBOX_DIR"))
+    inbox_social = inbox.parent / "inbox_social"
     archive = Path(nc.cfg("ARCHIVE_DIR"))
     errors = archive / "errori"
-    for d in (inbox, archive, errors):
+    for d in (inbox, inbox_social, archive, errors):
         d.mkdir(parents=True, exist_ok=True)
     nc.log("watcher", f"Avviato. Inbox: {inbox}")
     retry_after = 0.0
@@ -163,15 +193,16 @@ def main():
     while True:
         try:
             now = time.time()
-            queue = sorted((f for f in inbox.iterdir()
+            queue = sorted(((f, mode) for d, mode in ((inbox, "riassunto"), (inbox_social, "social"))
+                            for f in d.iterdir()
                             if f.is_file() and f.suffix.lower() in EXTS
                             and not f.name.startswith(".")
                             and now - f.stat().st_mtime > SETTLE),
-                           key=lambda f: f.stat().st_mtime)
+                           key=lambda fm: fm[0].stat().st_mtime)
             if queue and now >= retry_after:
-                for f in queue:
+                for f, mode in queue:
                     try:
-                        process(f, archive)
+                        process(f, archive, mode)
                     except TemporaryError as e:
                         nc.log("watcher", f"Rimandato ({e}); nuovo tentativo tra 5 minuti")
                         retry_after = time.time() + 300

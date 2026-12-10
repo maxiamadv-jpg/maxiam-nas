@@ -78,7 +78,9 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
 </section>
 
 <section class="tab" id="t-carica">
- <div class="c"><h2>Invia all'IA</h2>
+ <div class="c"><h2>Cosa vuoi ottenere?</h2>
+  <div class="btns" style="margin:0 0 12px"><button class="p" id="m-riassunto" onclick="setMode('riassunto')">📝 Riassunto</button><button id="m-social" onclick="setMode('social')">📣 Post social</button></div>
+  <div class="sub" id="mdesc" style="margin-bottom:10px">Sintesi, punti chiave e tag del documento.</div>
   <label class="drop" id="drop"><input type="file" id="file" accept=".pdf,.docx,.epub,.txt,.md" multiple hidden>
    <div style="font-size:34px">⬆</div><b>Tocca per scegliere i file</b><div class="sub">PDF, DOCX, EPUB, TXT o MD · il riassunto arriva in pochi minuti</div></label>
   <div id="ups"></div></div>
@@ -86,10 +88,10 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
 </section>
 
 <section class="tab" id="t-riass">
- <div class="c" style="grid-column:1/-1"><h2>Riassunti</h2><div id="list" class="sub">–</div></div>
+ <div class="c" style="grid-column:1/-1"><h2>Riassunti e post</h2><div id="list" class="sub">–</div></div>
 </section>
 
-<div id="view"><div class="top"><button onclick="closeView()">← Indietro</button><button onclick="copyView()">Copia</button></div><div id="vbody"></div></div>
+<div id="view"><div class="top"><button onclick="closeView()">← Indietro</button><button onclick="copyView()">Copia tutto</button></div><div id="vbody"></div></div>
 
 <nav>
  <button class="on" data-t="stato"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Stato</button>
@@ -98,7 +100,9 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
 </nav><div id="toast"></div>
 
 <script>
-const $=id=>document.getElementById(id);let tab='stato',raw='';
+const $=id=>document.getElementById(id);let tab='stato',raw='',mode='riassunto';
+function setMode(m){mode=m;$('m-riassunto').classList.toggle('p',m=='riassunto');$('m-social').classList.toggle('p',m=='social');
+ $('mdesc').textContent=m=='social'?'Post pronti per Instagram, Facebook e X/Threads, con hashtag.':'Sintesi, punti chiave e tag del documento.'}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('s');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('s'),3500)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x==b));
@@ -127,14 +131,22 @@ function md(t){let h='',inl=false;for(let l of esc(t).split('\n')){
  else if(/#\w/.test(l)&&!/[.]\s/.test(l))h+='<p>'+l.split(/\s+/).filter(Boolean).map(w=>w[0]=='#'?'<span class="tag">'+w+'</span>':w).join(' ')+'</p>';
  else if(l.trim())h+='<p>'+l.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\*(.+?)\*/g,'<i>$1</i>')+'</p>'}
  return h+(inl?'</ul>':'')}
-async function openView(n){const r=await fetch('/api/summary?name='+n);raw=await r.text();$('vbody').innerHTML=md(raw);$('view').classList.add('on');$('view').scrollTop=0}
+let secs=[];
+async function openView(n){const r=await fetch('/api/summary?name='+n);raw=await r.text();
+ secs=raw.split(/\n(?=## )/);
+ $('vbody').innerHTML=secs.map((x,i)=>md(x)+(i&&/^## /.test(x)?`<button onclick="copyText(secs[${i}].replace(/^## .*\\n+/,'').trim())">📋 Copia questo testo</button>`:'')).join('');
+ $('view').classList.add('on');$('view').scrollTop=0}
+function copyText(t){const ok=()=>toast('Copiato: incollalo nel social');
+ if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(ok,()=>fallback(t))}else fallback(t);
+ function fallback(t){const a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.focus();a.select();
+  try{document.execCommand('copy')?ok():toast('Copia non riuscita')}catch(e){toast('Copia non riuscita')}a.remove()}}
 function closeView(){$('view').classList.remove('on')}
-async function copyView(){try{await navigator.clipboard.writeText(raw);toast('Copiato')}catch(e){toast('Copia non disponibile su http')}}
+function copyView(){copyText(raw)}
 async function upload(files){for(const f of files){
  if(!/\.(pdf|docx|epub|txt|md)$/i.test(f.name)){toast(f.name+': formato non supportato');continue}
  if(f.size>300*1024*1024){toast(f.name+': più di 300 MB');continue}
  const id='u'+Math.random().toString(36).slice(2);$('ups').insertAdjacentHTML('beforeend',`<div class="row" style="display:block"><span>${esc(f.name)}</span><div class="prog"><i id="${id}"></i></div></div>`);
- await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/api/upload?name='+encodeURIComponent(f.name));
+ await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/api/upload?mode='+mode+'&name='+encodeURIComponent(f.name));
   x.upload.onprogress=e=>{if(e.lengthComputable)$(id).style.width=(e.loaded*100/e.total)+'%'};
   x.onload=()=>{let m='';try{m=JSON.parse(x.responseText).msg}catch(e){}toast(m||('Errore '+x.status));if(x.status!=200)$(id).style.background='var(--bad)';res()};
   x.onerror=()=>{toast('Connessione interrotta: riprova (con Tailscale serve la rete attiva)');$(id).style.background='var(--bad)';res()};x.send(f)})}
@@ -152,9 +164,16 @@ def _dirs():
     return Path(nc.cfg("INBOX_DIR", "")), Path(nc.cfg("ARCHIVE_DIR", ""))
 
 
+def _inbox_social():
+    return _dirs()[0].parent / "inbox_social"
+
+
 def status():
     inbox, _ = _dirs()
-    queue = sorted(f.name for f in inbox.glob("*") if f.suffix.lower() in ALLOWED) if inbox.is_dir() else []
+    queue = []
+    for d, tag in ((inbox, ""), (_inbox_social(), " · post social")):
+        if d.is_dir():
+            queue += sorted(f.name + tag for f in d.glob("*") if f.suffix.lower() in ALLOWED and not f.name.startswith("."))
     mp = nc.model_path()
     return {
         "battery": nc.battery(), "temp_max": nc.cfg("TEMP_MAX_C", 42, float),
@@ -173,6 +192,8 @@ def summaries():
     for f in sorted(archive.glob("*.md"), key=lambda f: f.stat().st_mtime, reverse=True)[:100]:
         m = re.match(r"(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})_(.*)", f.stem)
         title, date = (m.group(6), f"{m.group(3)}/{m.group(2)}/{m.group(1)} {m.group(4)}:{m.group(5)}") if m else (f.stem, "")
+        if title.endswith("_post-social"):
+            title = "📣 " + title[:-12] + " · post social"
         out.append({"name": f.name, "title": title, "date": date})
     return out
 
@@ -266,7 +287,8 @@ class H(BaseHTTPRequestHandler):
         if size <= 0 or size > MAX_UPLOAD:
             self.close_connection = True
             return self._send(413, {"msg": "File vuoto o più grande di 300 MB"})
-        inbox, _ = _dirs()
+        mode = urllib.parse.parse_qs(url.query).get("mode", ["riassunto"])[0]
+        inbox = _inbox_social() if mode == "social" else _dirs()[0]
         inbox.mkdir(parents=True, exist_ok=True)
         dest = inbox / name
         i = 2
@@ -289,7 +311,8 @@ class H(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._send(500, {"msg": f"Caricamento fallito: {e}"})
         nc.log("guardian", f"Caricato {dest.name} ({size // 1024} KB)")
-        self._send(200, {"msg": f"{dest.name} inviato all'IA"})
+        what = "post social" if mode == "social" else "riassunto"
+        self._send(200, {"msg": f"{dest.name}: {what} in preparazione"})
 
     def do_POST(self):
         if not self._auth():

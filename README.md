@@ -4,7 +4,7 @@ Mini-NAS domestico con intelligenza artificiale locale su **Samsung Galaxy A52s*
 
 - **FileBrowser** (porta 8080): gestione file dal browser
 - **App MAXIAM NAS** (porta 8090): stato del telefono, caricamento file, riassunti IA
-- **IA locale**: `llama.cpp` + Qwen2.5 1.5B; riassume i file messi in `inbox_ai`
+- **IA locale**: `llama.cpp` + Qwen2.5 1.5B; riassunti (`inbox_ai`) e post social con hashtag (`inbox_social`)
 - **Aggiornamento automatico**: il telefono controlla questo archivio ogni ora
 
 ## Installazione dell'aggiornamento automatico (una volta sola, in Termux)
