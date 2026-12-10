@@ -36,6 +36,9 @@ services() {
   if [[ -f "$APP_DIR/ai_folder_watcher.py" ]]; then
     echo "watcher|python $APP_DIR/ai_folder_watcher.py"
   fi
+  if [[ -f "$APP_DIR/site_monitor.py" ]]; then
+    echo "monitor|python $APP_DIR/site_monitor.py"
+  fi
   if [[ -f "$NAS_HOME/repo/aggiorna.sh" ]]; then
     echo "updater|bash $NAS_HOME/repo/aggiorna.sh --loop"
   fi

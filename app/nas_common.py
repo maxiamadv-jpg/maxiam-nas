@@ -106,7 +106,7 @@ def disk() -> dict:
 
 
 # ------------------------------------------------------------------ servizi --
-SERVICES = ["sshd", "filebrowser", "guardian", "watcher"]
+SERVICES = ["sshd", "filebrowser", "guardian", "watcher", "monitor"]
 
 
 def service_running(name: str) -> bool:

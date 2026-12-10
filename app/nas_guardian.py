@@ -15,6 +15,54 @@ from pathlib import Path
 
 import nas_common as nc
 
+SITES_FILE = nc.HOME / "nas/config/siti.txt"
+SITES_STATE = nc.STATE_DIR / "sites.json"
+
+
+def sites_status():
+    try:
+        st = json.loads(SITES_STATE.read_text())
+    except (OSError, ValueError):
+        st = {}
+    lst = []
+    if SITES_FILE.exists():
+        for line in SITES_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                u = line.split("#", 1)[0].strip().rstrip("/")
+                u = u if u.startswith("http") else "https://" + u
+                x = st.get(u, {})
+                lst.append({"url": u, "ok": x.get("ok"), "ms": x.get("ms"), "error": x.get("error", ""), "last": x.get("last", "in attesa")})
+    return lst
+
+
+def edit_sites(url, add=True):
+    url = url.strip().split("#", 1)[0].strip().rstrip("/")
+    if not url:
+        return False, "Indirizzo vuoto"
+    if not url.startswith("http"):
+        url = "https://" + url
+    if not re.match(r"^https?://[\w.-]+(:\d+)?(/[\w./%~-]*)?$", url):
+        return False, "Indirizzo non valido"
+    SITES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    cur = [l.strip().split("#", 1)[0].strip().rstrip("/") for l in (SITES_FILE.read_text().splitlines() if SITES_FILE.exists() else []) if l.strip() and not l.strip().startswith("#")]
+    cur = [c if c.startswith("http") else "https://" + c for c in cur]
+    if add:
+        if url in cur:
+            return False, "Sito già presente"
+        cur.append(url)
+    else:
+        cur = [c for c in cur if c != url]
+    SITES_FILE.write_text("\n".join(cur) + "\n", encoding="utf-8")
+    return True, ("Aggiunto: " if add else "Rimosso: ") + url + (" · primo controllo entro 10 minuti" if add else "")
+
+
+def ensure_ntfy_topic():
+    if not nc.cfg("NTFY_TOPIC", ""):
+        import secrets
+        with open(nc.CONF_FILE, "a", encoding="utf-8") as f:
+            f.write(f'\nNTFY_TOPIC="maxiam-nas-{secrets.token_hex(6)}"\n')
+
 MAX_UPLOAD = 300 * 1024 * 1024          # 300 MB
 ALLOWED = {".pdf", ".txt", ".md", ".docx", ".epub"}
 ICON192 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAADgUlEQVR4Xu3dQU4bWRRA0aLV0wwySvbUS8l6einZU5YRtSwxSCOrxMXvf8rnDKFA1NOt+tj+4JcvX78d8F5/vfcL4T8CIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCQCIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJH+nr87++fdX/h4cP398XzWFl1VvdSCdD7ckozVLmHoeYclUFwS05DyfxPxspwOaP8NnMzzh0YCGz+1pTc55NCCuZy6gycuCsWnPBcQlCYhEQCQCIhEQiYBIBEQiIJLF+4F49cdmjLFnAiMBrffmPp7bB/fPyBK22P1dYPc/uwMBrXSmjzPHLLTvErbP4PZfRxZyB1rm/BVy/sh5AiIREImASAREIqBlzj+4O3/kvH0fxu88NV65A6105iI5c8xCAlrsfh+b13McGy9hz+NWiVfjSfa/2bzJEkYiIBIBkQiIREAkAiIREImASOYC2nlf5vWMTXsuIC5pNKCxy+LJTc55NKD/v2TIh5us5zjGA9LQQw3XsyYgDT3IfD3Hse7NVm4+6R6G3SxJ52bZu/VwDdO/RHMxAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgksX/4s5+oA/xjPuBpPPhlmS0ZglTzyMsmeqCgJac55OYn+10QPNn+GyGJzwa0PC5Pa3JOY8GxPXMBTR5WTA27bmAuCQBkQiIREAkAiIREImASAREsng/EK+8Xxjv9OY+ntsHx55QfjdL2GL3d4Hd/+wO9l3C9pnd424DZ87x54/vj/sBOncgEgEtc+b2c3P+yHkCIhEQiYBIBLTM+cdW54+ct+/D+J2nxit3oJXOXCRnjllIQIvd72Pzeo5j4yXsedwq8WIqyf43mzdZwkgERCIgEgGRCIhEQCQCIhEQiYBI5gLaeV/m9YxNey4gLmk0oLHL4slNznk0oM3/wOAaJus5jvGANPRQw/WsCUhDDzJfz3EcL1++fnvQ+ZzxSTfB7GZJOjeLA+Kzm/4lmosREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCQCIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCS/ARubm/Hl60N0AAAAAElFTkSuQmCC")
@@ -73,6 +121,10 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
   <div class="row"><span><span class="dot" id="ld"></span><span id="ls">–</span></span><span class="sub" id="lm"></span></div>
   <div class="row"><span>In coda</span><b id="lq">–</b></div>
   <div class="btns"><button class="p" onclick="act('/api/llama/start')">Accendi IA</button><button onclick="act('/api/llama/stop')">Spegni IA</button></div></div>
+ <div class="c" style="grid-column:1/-1"><h2>Siti monitorati</h2><div id="sites" class="sub">–</div>
+  <div class="btns"><input id="newsite" placeholder="es. www.fitfun.it" inputmode="url" style="flex:1;min-width:0;background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit">
+  <button class="p" onclick="siteAdd()">Aggiungi</button></div>
+  <div class="sub" id="ntfy" style="margin-top:10px"></div></div>
  <div class="c"><h2>Servizi</h2><div id="sv"></div>
   <div class="btns"><a class="btn" id="fb" target="_blank">Apri FileBrowser ↗</a></div></div>
 </section>
@@ -120,6 +172,8 @@ async function load(){try{
  const r=s.ram,used=r.total_mb-r.available_mb;$('rp').textContent=r.available_mb+' MB liberi';$('rb').style.width=(r.total_mb?used*100/r.total_mb:0)+'%';$('rs').textContent=used+' / '+r.total_mb+' MB in uso';
  const L=s.llama;$('ld').className='dot '+(L.status=='attivo'?'on':L.status=='in avvio'?'mid':'');$('ls').textContent='IA '+L.status;$('lm').textContent=L.model||'nessun modello';$('lq').textContent=s.queue.length;
  $('sv').innerHTML=Object.entries(s.services).map(([n,on])=>`<div class="row"><span><span class="dot ${on?'on':''}"></span>${n}</span>${n!='guardian'?`<button onclick="act('/api/service/restart/${n}')">Riavvia</button>`:''}</div>`).join('');
+ $('sites').innerHTML=s.sites.length?s.sites.map(x=>`<div class="row"><span style="min-width:0;word-break:break-all"><span class="dot ${x.ok===true?'on':x.ok===false?'':'mid'}"></span>${esc(x.url.replace(/^https?:\/\//,''))}<br><span class="sub">${x.ok===true?x.ms+' ms':x.ok===false?esc(x.error):'in attesa'} · ${esc(x.last)}</span></span><button onclick="siteDel('${encodeURIComponent(x.url)}')">✕</button></div>`).join(''):'Nessun sito: aggiungine uno qui sotto.';
+ if(s.ntfy)$('ntfy').innerHTML='🔔 Avvisi sul tuo telefono: installa l\'app <b>ntfy</b> e iscriviti all\'argomento <b>'+esc(s.ntfy)+'</b>';
  $('queue').innerHTML=s.queue.length?s.queue.map(q=>`<div class="row"><span>${esc(q)}</span><span class="dot mid"></span></div>`).join(''):'Nessun file in attesa';
  if(tab=='riass'){const l=await (await fetch('/api/summaries')).json();
   $('list').innerHTML=l.length?l.map(i=>`<div class="item" onclick="openView('${encodeURIComponent(i.name)}')"><b>${esc(i.title)}</b><span class="sub">${esc(i.date)}</span></div>`).join(''):'Ancora nessun riassunto: carica un file dalla scheda Carica.'}
@@ -142,6 +196,8 @@ function copyText(t){const ok=()=>toast('Copiato: incollalo nel social');
   try{document.execCommand('copy')?ok():toast('Copia non riuscita')}catch(e){toast('Copia non riuscita')}a.remove()}}
 function closeView(){$('view').classList.remove('on')}
 function copyView(){copyText(raw)}
+async function siteAdd(){const u=$('newsite').value.trim();if(!u)return;await act('/api/sites/add?url='+encodeURIComponent(u));$('newsite').value=''}
+function siteDel(u){if(confirm('Rimuovere '+decodeURIComponent(u)+'?'))act('/api/sites/remove?url='+u)}
 async function upload(files){for(const f of files){
  if(!/\.(pdf|docx|epub|txt|md)$/i.test(f.name)){toast(f.name+': formato non supportato');continue}
  if(f.size>300*1024*1024){toast(f.name+': più di 300 MB');continue}
@@ -180,7 +236,7 @@ def status():
         "disk": nc.disk(), "ram": nc.ram(),
         "services": {s: nc.service_running(s) for s in nc.SERVICES},
         "llama": {"status": nc.llama_status(), "model": mp.name if mp else None},
-        "queue": queue,
+        "queue": queue, "sites": sites_status(), "ntfy": nc.cfg("NTFY_TOPIC", ""),
     }
 
 
@@ -326,6 +382,11 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/llama/stop":
                 nc.stop_llama()
                 self._send(200, {"msg": "IA spenta, RAM liberata"})
+            elif self.path.startswith("/api/sites/"):
+                q = urllib.parse.urlparse(self.path)
+                url = urllib.parse.parse_qs(q.query).get("url", [""])[0]
+                ok, msg = edit_sites(url, add=q.path.endswith("/add"))
+                self._send(200 if ok else 400, {"msg": msg})
             elif self.path.startswith("/api/service/restart/"):
                 name = self.path.rsplit("/", 1)[-1]
                 ok = nc.restart_service(name)
@@ -337,6 +398,7 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
+    ensure_ntfy_topic()
     port = nc.cfg("GUARDIAN_PORT", 8090, int)
     nc.log("guardian", f"App su http://0.0.0.0:{port}")
     ThreadingHTTPServer(("0.0.0.0", port), H).serve_forever()
