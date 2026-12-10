@@ -35,6 +35,7 @@ check_code(){
 }
 
 install_files(){
+  command -v lftp >/dev/null 2>&1 || pkg install -y lftp >>"$LOG" 2>&1 || log "WARN: lftp non installato"
   mkdir -p "$HOME/nas/app"
   local f tmp
   for f in app/*.py; do

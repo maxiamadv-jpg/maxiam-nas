@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import nas_common as nc
+import site_deploy as sd
 
 SITES_FILE = nc.HOME / "nas/config/siti.txt"
 SITES_STATE = nc.STATE_DIR / "sites.json"
@@ -99,6 +100,7 @@ button:active{transform:scale(.97)}.p{background:var(--acc)!important;border-col
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0d1117;border-top:1px solid var(--line);padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
 nav button{flex:1;background:none;border:0;color:var(--mut);font-size:12px;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:2px}
 nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
+.in{display:block;width:100%;margin:0 0 8px;background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:28px 14px;text-align:center;color:var(--mut)}
 .drop.hl{border-color:var(--acc);color:var(--txt)}
 .item{padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.item:first-child{border-top:0}.item b{display:block;word-break:break-all}
@@ -143,11 +145,32 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
  <div class="c" style="grid-column:1/-1"><h2>Riassunti e post</h2><div id="list" class="sub">–</div></div>
 </section>
 
+<section class="tab" id="t-sito">
+ <div class="c" style="grid-column:1/-1"><h2>Sito web (Aruba)</h2>
+  <div id="sito-on" style="display:none">
+   <div class="row"><span>Server</span><b id="s-host"></b></div>
+   <div class="row"><span>Cartella online</span><b id="s-dir"></b></div>
+   <div class="btns"><button onclick="act('/api/sito/scarica')">⬇ Scarica sito</button><button class="p" onclick="if(confirm('Pubblicare le modifiche online? Prima verrà fatto un backup.'))act('/api/sito/pubblica')">⬆ Pubblica modifiche</button></div>
+   <div class="sub" id="s-run" style="margin-top:12px"></div>
+   <div class="sub" style="margin-top:10px">Modifica i file nella cartella <b>sito_web</b> (FileBrowser), poi tocca Pubblica: vengono inviati solo i file cambiati.</div>
+   <div class="btns"><button onclick="act('/api/sito/test')">Prova connessione</button><button onclick="$('sito-form').style.display='block'">Modifica dati FTP</button><a class="btn" id="fbsito" target="_blank">Apri sito_web ↗</a></div>
+  </div>
+  <div id="sito-form" style="display:none;margin-top:12px">
+   <div class="sub" style="margin-bottom:8px">Dati FTP: pannello Aruba → Hosting → Gestione FTP. Restano solo su questo telefono.</div>
+   <input class="in" id="f-host" placeholder="Server (es. ftp.fitfun.it)"><input class="in" id="f-user" placeholder="Utente FTP">
+   <input class="in" id="f-pass" type="password" placeholder="Password FTP"><input class="in" id="f-dir" placeholder="Cartella (vuoto = automatico)">
+   <div class="btns"><button class="p" onclick="sitoSave()">Salva e prova</button></div>
+  </div>
+ </div>
+ <div class="c" style="grid-column:1/-1"><h2>Backup del sito online</h2><div id="s-bk" class="sub">–</div></div>
+</section>
+
 <div id="view"><div class="top"><button onclick="closeView()">← Indietro</button><button onclick="copyView()">Copia tutto</button></div><div id="vbody"></div></div>
 
 <nav>
  <button class="on" data-t="stato"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Stato</button>
  <button data-t="carica"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg>Carica</button>
+ <button data-t="sito"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>Sito</button>
  <button data-t="riass"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7M9 8h3"/></svg>Riassunti</button>
 </nav><div id="toast"></div>
 
@@ -159,7 +182,10 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 function toast(m){const t=$('toast');t.textContent=m;t.classList.add('s');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('s'),3500)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x==b));
  document.querySelectorAll('.tab').forEach(s=>s.classList.toggle('on',s.id=='t-'+tab));load()});
-$('fb').href=location.protocol+'//'+location.hostname+':8080';
+$('fb').href=location.protocol+'//'+location.hostname+':8080';$('fbsito').href=location.protocol+'//'+location.hostname+':8080/files/sito_web/';
+async function sitoSave(){toast('Salvo e provo la connessione…');try{const r=await fetch('/api/sito/config',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({host:$('f-host').value,user:$('f-user').value,pass:$('f-pass').value,dir:$('f-dir').value})});const j=await r.json();toast(j.msg);
+ if(r.ok){$('sito-form').style.display='none';$('f-pass').value=''}}catch(e){toast('Errore di rete')}load()}
 async function act(u){document.querySelectorAll('button').forEach(b=>b.disabled=true);toast('In corso…');
  try{const r=await fetch(u,{method:'POST'});toast((await r.json()).msg)}catch(e){toast('Errore di rete')}
  document.querySelectorAll('button').forEach(b=>b.disabled=false);load()}
@@ -174,6 +200,10 @@ async function load(){try{
  $('sv').innerHTML=Object.entries(s.services).map(([n,on])=>`<div class="row"><span><span class="dot ${on?'on':''}"></span>${n}</span>${n!='guardian'?`<button onclick="act('/api/service/restart/${n}')">Riavvia</button>`:''}</div>`).join('');
  $('sites').innerHTML=s.sites.length?s.sites.map(x=>`<div class="row"><span style="min-width:0;word-break:break-all"><span class="dot ${x.ok===true?'on':x.ok===false?'':'mid'}"></span>${esc(x.url.replace(/^https?:\/\//,''))}<br><span class="sub">${x.ok===true?x.ms+' ms':x.ok===false?esc(x.error):'in attesa'} · ${esc(x.last)}</span></span><button onclick="siteDel('${encodeURIComponent(x.url)}')">✕</button></div>`).join(''):'Nessun sito: aggiungine uno qui sotto.';
  if(s.ntfy)$('ntfy').innerHTML='🔔 Avvisi sul tuo telefono: installa l\'app <b>ntfy</b> e iscriviti all\'argomento <b>'+esc(s.ntfy)+'</b>';
+ const W=s.sito||{};$('sito-on').style.display=W.configured?'block':'none';if(!W.configured)$('sito-form').style.display='block';
+ $('s-host').textContent=(W.user||'')+'@'+(W.host||'');$('s-dir').textContent=W.dir||'automatica';
+ $('s-run').innerHTML=W.running?'⏳ '+esc(W.running)+' in corso dalle '+esc(W.started)+'…':(W.result?esc(W.result)+(W.finished?' <span class="sub">('+esc(W.finished)+')</span>':''):'');
+ $('s-bk').innerHTML=(W.backups||[]).length?W.backups.map(b=>`<div class="row"><span>${b.replace(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/,'$3/$2/$1 $4:$5')}</span><button onclick="if(confirm('Rimettere online questa versione?'))act('/api/sito/ripristina?name=${b}')">Ripristina</button></div>`).join(''):'Il primo backup viene creato automaticamente alla prima pubblicazione.';
  $('queue').innerHTML=s.queue.length?s.queue.map(q=>`<div class="row"><span>${esc(q)}</span><span class="dot mid"></span></div>`).join(''):'Nessun file in attesa';
  if(tab=='riass'){const l=await (await fetch('/api/summaries')).json();
   $('list').innerHTML=l.length?l.map(i=>`<div class="item" onclick="openView('${encodeURIComponent(i.name)}')"><b>${esc(i.title)}</b><span class="sub">${esc(i.date)}</span></div>`).join(''):'Ancora nessun riassunto: carica un file dalla scheda Carica.'}
@@ -236,7 +266,7 @@ def status():
         "disk": nc.disk(), "ram": nc.ram(),
         "services": {s: nc.service_running(s) for s in nc.SERVICES},
         "llama": {"status": nc.llama_status(), "model": mp.name if mp else None},
-        "queue": queue, "sites": sites_status(), "ntfy": nc.cfg("NTFY_TOPIC", ""),
+        "queue": queue, "sites": sites_status(), "ntfy": nc.cfg("NTFY_TOPIC", ""), "sito": sd.state(),
     }
 
 
@@ -382,6 +412,27 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/llama/stop":
                 nc.stop_llama()
                 self._send(200, {"msg": "IA spenta, RAM liberata"})
+            elif self.path.startswith("/api/sito/"):
+                q = urllib.parse.urlparse(self.path)
+                act = q.path.rsplit("/", 1)[-1]
+                if act == "config":
+                    n = int(self.headers.get("Content-Length", "0") or 0)
+                    body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                    ok, msg = sd.save_config(body.get("host", ""), body.get("user", ""), body.get("pass", ""), body.get("dir", ""))
+                    if ok:
+                        ok2, msg2 = sd.test()
+                        msg = msg + " · " + msg2
+                elif act == "test":
+                    ok, msg = sd.test()
+                elif act == "scarica":
+                    ok, msg = sd.scarica()
+                elif act == "pubblica":
+                    ok, msg = sd.pubblica()
+                elif act == "ripristina":
+                    ok, msg = sd.ripristina(urllib.parse.parse_qs(q.query).get("name", [""])[0])
+                else:
+                    ok, msg = False, "Azione sconosciuta"
+                self._send(200 if ok else 400, {"msg": msg})
             elif self.path.startswith("/api/sites/"):
                 q = urllib.parse.urlparse(self.path)
                 url = urllib.parse.parse_qs(q.query).get("url", [""])[0]
