@@ -9,13 +9,13 @@ Controlla la cartella inbox_ai ogni 10 secondi. Per ogni file .txt / .md / .pdf:
   4. salva <data>_<nome>.md in archivio_ai e sposta l'originale in archivio_ai/originali
   5. dopo LLAMA_IDLE_TIMEOUT secondi senza lavoro spegne l'IA e libera la RAM
 """
-import re, shutil, subprocess, time, traceback
+import html, re, shutil, subprocess, time, traceback, zipfile
 from datetime import datetime
 from pathlib import Path
 
 import nas_common as nc
 
-EXTS = {".txt", ".md", ".pdf"}
+EXTS = {".txt", ".md", ".pdf", ".docx", ".epub"}
 CHUNK_CHARS = 4000      # ~1100-1300 token: entra nel contesto 2048 con la risposta
 MAX_CHUNKS = 8          # oltre, si riassumono solo le prime ~32.000 lettere
 POLL = 10
@@ -32,6 +32,22 @@ def extract_text(p: Path) -> str:
         if out.returncode != 0:
             raise RuntimeError(f"pdftotext: {out.stderr.strip()[:200]}")
         text = out.stdout
+    elif p.suffix.lower() == ".docx":
+        with zipfile.ZipFile(p) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        xml = re.sub(r"</w:p>", "\n\n", xml)
+        xml = re.sub(r"<w:tab/>", " ", xml)
+        text = html.unescape(re.sub(r"<[^>]+>", "", xml))
+    elif p.suffix.lower() == ".epub":
+        parts = []
+        with zipfile.ZipFile(p) as z:
+            for n in sorted(z.namelist()):
+                if n.lower().endswith((".xhtml", ".html", ".htm")):
+                    h = z.read(n).decode("utf-8", "replace")
+                    h = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", "", h)
+                    h = re.sub(r"(?i)</(p|div|h\d|li)>", "\n\n", h)
+                    parts.append(html.unescape(re.sub(r"<[^>]+>", "", h)))
+        text = "\n\n".join(parts)
     else:
         text = p.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"[ \t]+", " ", text)

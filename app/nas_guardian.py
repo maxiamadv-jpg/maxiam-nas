@@ -16,7 +16,7 @@ from pathlib import Path
 import nas_common as nc
 
 MAX_UPLOAD = 300 * 1024 * 1024          # 300 MB
-ALLOWED = {".pdf", ".txt", ".md"}
+ALLOWED = {".pdf", ".txt", ".md", ".docx", ".epub"}
 ICON192 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAADgUlEQVR4Xu3dQU4bWRRA0aLV0wwySvbUS8l6einZU5YRtSwxSCOrxMXvf8rnDKFA1NOt+tj+4JcvX78d8F5/vfcL4T8CIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCQCIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJH+nr87++fdX/h4cP398XzWFl1VvdSCdD7ckozVLmHoeYclUFwS05DyfxPxspwOaP8NnMzzh0YCGz+1pTc55NCCuZy6gycuCsWnPBcQlCYhEQCQCIhEQiYBIBEQiIJLF+4F49cdmjLFnAiMBrffmPp7bB/fPyBK22P1dYPc/uwMBrXSmjzPHLLTvErbP4PZfRxZyB1rm/BVy/sh5AiIREImASAREIqBlzj+4O3/kvH0fxu88NV65A6105iI5c8xCAlrsfh+b13McGy9hz+NWiVfjSfa/2bzJEkYiIBIBkQiIREAkAiIREImASOYC2nlf5vWMTXsuIC5pNKCxy+LJTc55NKD/v2TIh5us5zjGA9LQQw3XsyYgDT3IfD3Hse7NVm4+6R6G3SxJ52bZu/VwDdO/RHMxAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgksX/4s5+oA/xjPuBpPPhlmS0ZglTzyMsmeqCgJac55OYn+10QPNn+GyGJzwa0PC5Pa3JOY8GxPXMBTR5WTA27bmAuCQBkQiIREAkAiIREImASAREsng/EK+8Xxjv9OY+ntsHx55QfjdL2GL3d4Hd/+wO9l3C9pnd424DZ87x54/vj/sBOncgEgEtc+b2c3P+yHkCIhEQiYBIBLTM+cdW54+ct+/D+J2nxit3oJXOXCRnjllIQIvd72Pzeo5j4yXsedwq8WIqyf43mzdZwkgERCIgEgGRCIhEQCQCIhEQiYBI5gLaeV/m9YxNey4gLmk0oLHL4slNznk0oM3/wOAaJus5jvGANPRQw/WsCUhDDzJfz3EcL1++fnvQ+ZzxSTfB7GZJOjeLA+Kzm/4lmosREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCQCIhEQiYBIBEQiIBIBkQiIREAkAiIREImASAREIiASAZEIiERAJAIiERCJgEgERCIgEgGRCIhEQCS/ARubm/Hl60N0AAAAAElFTkSuQmCC")
 ICON512 = base64.b64decode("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")
 
@@ -79,8 +79,8 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
 
 <section class="tab" id="t-carica">
  <div class="c"><h2>Invia all'IA</h2>
-  <label class="drop" id="drop"><input type="file" id="file" accept=".pdf,.txt,.md" multiple hidden>
-   <div style="font-size:34px">⬆</div><b>Tocca per scegliere i file</b><div class="sub">PDF, TXT o MD · il riassunto arriva in pochi minuti</div></label>
+  <label class="drop" id="drop"><input type="file" id="file" accept=".pdf,.docx,.epub,.txt,.md" multiple hidden>
+   <div style="font-size:34px">⬆</div><b>Tocca per scegliere i file</b><div class="sub">PDF, DOCX, EPUB, TXT o MD · il riassunto arriva in pochi minuti</div></label>
   <div id="ups"></div></div>
  <div class="c"><h2>In coda adesso</h2><div id="queue" class="sub">–</div></div>
 </section>
@@ -131,11 +131,13 @@ async function openView(n){const r=await fetch('/api/summary?name='+n);raw=await
 function closeView(){$('view').classList.remove('on')}
 async function copyView(){try{await navigator.clipboard.writeText(raw);toast('Copiato')}catch(e){toast('Copia non disponibile su http')}}
 async function upload(files){for(const f of files){
+ if(!/\.(pdf|docx|epub|txt|md)$/i.test(f.name)){toast(f.name+': formato non supportato');continue}
+ if(f.size>300*1024*1024){toast(f.name+': più di 300 MB');continue}
  const id='u'+Math.random().toString(36).slice(2);$('ups').insertAdjacentHTML('beforeend',`<div class="row" style="display:block"><span>${esc(f.name)}</span><div class="prog"><i id="${id}"></i></div></div>`);
  await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/api/upload?name='+encodeURIComponent(f.name));
   x.upload.onprogress=e=>{if(e.lengthComputable)$(id).style.width=(e.loaded*100/e.total)+'%'};
   x.onload=()=>{let m='';try{m=JSON.parse(x.responseText).msg}catch(e){}toast(m||('Errore '+x.status));if(x.status!=200)$(id).style.background='var(--bad)';res()};
-  x.onerror=()=>{toast('Errore di rete');$(id).style.background='var(--bad)';res()};x.send(f)})}
+  x.onerror=()=>{toast('Connessione interrotta: riprova (con Tailscale serve la rete attiva)');$(id).style.background='var(--bad)';res()};x.send(f)})}
  load()}
 $('file').onchange=e=>{upload([...e.target.files]);e.target.value=''};
 const dp=$('drop');['dragover','dragenter'].forEach(ev=>dp.addEventListener(ev,e=>{e.preventDefault();dp.classList.add('hl')}));
@@ -239,6 +241,17 @@ class H(BaseHTTPRequestHandler):
         else:
             self._send(404, {"msg": "non trovato"})
 
+    def _drain(self, size):
+        """Legge e scarta il corpo della richiesta: senza questo il browser vede 'errore di rete'."""
+        left = min(size, MAX_UPLOAD)
+        while left > 0:
+            chunk = self.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+        if size > MAX_UPLOAD:
+            self.close_connection = True
+
     def do_PUT(self):
         if not self._auth():
             return
@@ -248,8 +261,8 @@ class H(BaseHTTPRequestHandler):
         name = safe_name(urllib.parse.parse_qs(url.query).get("name", [""])[0])
         size = int(self.headers.get("Content-Length", "0") or 0)
         if Path(name).suffix.lower() not in ALLOWED:
-            self.close_connection = True
-            return self._send(400, {"msg": "Formato non supportato: usa PDF, TXT o MD"})
+            self._drain(size)
+            return self._send(400, {"msg": "Formato non supportato: usa PDF, DOCX, EPUB, TXT o MD"})
         if size <= 0 or size > MAX_UPLOAD:
             self.close_connection = True
             return self._send(413, {"msg": "File vuoto o più grande di 300 MB"})
