@@ -50,6 +50,7 @@ restart_app(){
   tmux kill-session -t nas-guardian 2>/dev/null || true
   tmux kill-session -t nas-watcher  2>/dev/null || true
   tmux kill-session -t nas-monitor  2>/dev/null || true
+  tmux kill-session -t nas-prezzi   2>/dev/null || true
   sleep 1
   bash "$HOME/start_all.sh" start >/dev/null 2>&1 || true
   sleep 8

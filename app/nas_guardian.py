@@ -58,6 +58,47 @@ def edit_sites(url, add=True):
     return True, ("Aggiunto: " if add else "Rimosso: ") + url + (" · primo controllo entro 10 minuti" if add else "")
 
 
+PRICES_FILE = nc.HOME / "nas/config/prezzi.json"
+PRICES_STATE = nc.STATE_DIR / "prezzi_state.json"
+
+
+def _jload(p, d):
+    try:
+        return json.loads(Path(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return d
+
+
+def prices_status():
+    st = _jload(PRICES_STATE, {})
+    out = []
+    for it in _jload(PRICES_FILE, []):
+        x = st.get(it["url"], {})
+        out.append({"url": it["url"], "target": it.get("target"), "price": x.get("price"), "min": x.get("min"),
+                    "title": x.get("title", ""), "error": x.get("error", ""), "last": x.get("last", "in attesa")})
+    return out
+
+
+def edit_prices(url, target=None, add=True):
+    url = url.strip()
+    if add and not re.match(r"^https?://[^\s'\"<>]+$", url):
+        return False, "Incolla il link completo del prodotto (https://…)"
+    items = _jload(PRICES_FILE, [])
+    if add:
+        if any(i["url"] == url for i in items):
+            return False, "Prodotto già monitorato"
+        try:
+            t = float(str(target).replace(",", ".")) if target not in (None, "") else None
+        except ValueError:
+            return False, "Prezzo obiettivo non valido"
+        items.append({"url": url, "target": t})
+    else:
+        items = [i for i in items if i["url"] != url]
+    PRICES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PRICES_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return True, ("Prodotto aggiunto: primo controllo entro 1 minuto" if add else "Prodotto rimosso")
+
+
 def ensure_ntfy_topic():
     if not nc.cfg("NTFY_TOPIC", ""):
         import secrets
@@ -127,6 +168,10 @@ nav button svg{width:24px;height:24px}nav button.on{color:var(--acc)}
   <div class="btns"><input id="newsite" placeholder="es. www.fitfun.it" inputmode="url" style="flex:1;min-width:0;background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit">
   <button class="p" onclick="siteAdd()">Aggiungi</button></div>
   <div class="sub" id="ntfy" style="margin-top:10px"></div></div>
+ <div class="c" style="grid-column:1/-1"><h2>Prezzi monitorati</h2><div id="prezzi" class="sub">–</div>
+  <input class="in" id="p-url" placeholder="Link del prodotto (Amazon, negozio online…)" inputmode="url" style="margin-top:10px">
+  <div class="btns" style="margin-top:0"><input class="in" id="p-target" placeholder="Avvisami sotto € (facoltativo)" inputmode="decimal" style="flex:1;min-width:0;margin:0">
+  <button class="p" onclick="priceAdd()">Aggiungi</button></div></div>
  <div class="c"><h2>Servizi</h2><div id="sv"></div>
   <div class="btns"><a class="btn" id="fb" target="_blank">Apri FileBrowser ↗</a></div></div>
 </section>
@@ -200,6 +245,10 @@ async function load(){try{
  $('sv').innerHTML=Object.entries(s.services).map(([n,on])=>`<div class="row"><span><span class="dot ${on?'on':''}"></span>${n}</span>${n!='guardian'?`<button onclick="act('/api/service/restart/${n}')">Riavvia</button>`:''}</div>`).join('');
  $('sites').innerHTML=s.sites.length?s.sites.map(x=>`<div class="row"><span style="min-width:0;word-break:break-all"><span class="dot ${x.ok===true?'on':x.ok===false?'':'mid'}"></span>${esc(x.url.replace(/^https?:\/\//,''))}<br><span class="sub">${x.ok===true?x.ms+' ms':x.ok===false?esc(x.error):'in attesa'} · ${esc(x.last)}</span></span><button onclick="siteDel('${encodeURIComponent(x.url)}')">✕</button></div>`).join(''):'Nessun sito: aggiungine uno qui sotto.';
  if(s.ntfy)$('ntfy').innerHTML='🔔 Avvisi sul tuo telefono: installa l\'app <b>ntfy</b> e iscriviti all\'argomento <b>'+esc(s.ntfy)+'</b>';
+ const eur=v=>v!=null?v.toFixed(2).replace('.',',')+' €':'–';
+ $('prezzi').innerHTML=(s.prezzi||[]).length?s.prezzi.map(p=>`<div class="row"><span style="min-width:0;word-break:break-word"><a href="${esc(p.url)}" target="_blank" style="color:var(--txt)">${esc(p.title||p.url.replace(/^https?:\/\//,'').slice(0,50))}</a><br>
+  <span class="sub">${p.error?'⚠ '+esc(p.error):'min '+eur(p.min)+(p.target?' · obiettivo '+eur(p.target):'')} · ${esc(p.last)}</span></span>
+  <span style="text-align:right;white-space:nowrap"><b style="font-size:17px;color:${p.target&&p.price&&p.price<=p.target?'var(--ok)':'var(--txt)'}">${eur(p.price)}</b><br><button onclick="priceDel('${encodeURIComponent(p.url)}')">✕</button></span></div>`).join(''):'Nessun prodotto: incolla un link qui sotto.';
  const W=s.sito||{};$('sito-on').style.display=W.configured?'block':'none';if(!W.configured)$('sito-form').style.display='block';
  $('s-host').textContent=(W.user||'')+'@'+(W.host||'');$('s-dir').textContent=W.dir||'automatica';
  $('s-run').innerHTML=W.running?'⏳ '+esc(W.running)+' in corso dalle '+esc(W.started)+'…':(W.result?esc(W.result)+(W.finished?' <span class="sub">('+esc(W.finished)+')</span>':''):'');
@@ -226,6 +275,8 @@ function copyText(t){const ok=()=>toast('Copiato: incollalo nel social');
   try{document.execCommand('copy')?ok():toast('Copia non riuscita')}catch(e){toast('Copia non riuscita')}a.remove()}}
 function closeView(){$('view').classList.remove('on')}
 function copyView(){copyText(raw)}
+async function priceAdd(){const u=$('p-url').value.trim();if(!u)return;await act('/api/prezzi/add?url='+encodeURIComponent(u)+'&target='+encodeURIComponent($('p-target').value.trim()));$('p-url').value='';$('p-target').value=''}
+function priceDel(u){if(confirm('Smettere di monitorare questo prodotto?'))act('/api/prezzi/remove?url='+u)}
 async function siteAdd(){const u=$('newsite').value.trim();if(!u)return;await act('/api/sites/add?url='+encodeURIComponent(u));$('newsite').value=''}
 function siteDel(u){if(confirm('Rimuovere '+decodeURIComponent(u)+'?'))act('/api/sites/remove?url='+u)}
 async function upload(files){for(const f of files){
@@ -266,7 +317,7 @@ def status():
         "disk": nc.disk(), "ram": nc.ram(),
         "services": {s: nc.service_running(s) for s in nc.SERVICES},
         "llama": {"status": nc.llama_status(), "model": mp.name if mp else None},
-        "queue": queue, "sites": sites_status(), "ntfy": nc.cfg("NTFY_TOPIC", ""), "sito": sd.state(),
+        "queue": queue, "sites": sites_status(), "ntfy": nc.cfg("NTFY_TOPIC", ""), "sito": sd.state(), "prezzi": prices_status(),
     }
 
 
@@ -432,6 +483,11 @@ class H(BaseHTTPRequestHandler):
                     ok, msg = sd.ripristina(urllib.parse.parse_qs(q.query).get("name", [""])[0])
                 else:
                     ok, msg = False, "Azione sconosciuta"
+                self._send(200 if ok else 400, {"msg": msg})
+            elif self.path.startswith("/api/prezzi/"):
+                q = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(q.query)
+                ok, msg = edit_prices(qs.get("url", [""])[0], qs.get("target", [""])[0], add=q.path.endswith("/add"))
                 self._send(200 if ok else 400, {"msg": msg})
             elif self.path.startswith("/api/sites/"):
                 q = urllib.parse.urlparse(self.path)

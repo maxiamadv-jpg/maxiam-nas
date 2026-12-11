@@ -39,6 +39,9 @@ services() {
   if [[ -f "$APP_DIR/site_monitor.py" ]]; then
     echo "monitor|python $APP_DIR/site_monitor.py"
   fi
+  if [[ -f "$APP_DIR/price_monitor.py" ]]; then
+    echo "prezzi|python $APP_DIR/price_monitor.py"
+  fi
   if [[ -f "$NAS_HOME/repo/aggiorna.sh" ]]; then
     echo "updater|bash $NAS_HOME/repo/aggiorna.sh --loop"
   fi
