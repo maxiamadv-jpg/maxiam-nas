@@ -30,7 +30,7 @@ def load(path, default):
         return default
 
 
-def fetch(url):
+def _get(url):
     req = urllib.request.Request(url, headers={
         "User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9", "Accept-Encoding": "gzip",
         "Accept": "text/html,application/xhtml+xml"})
@@ -38,7 +38,23 @@ def fetch(url):
         data = r.read(3_000_000)
         if r.headers.get("Content-Encoding") == "gzip":
             data = gzip.decompress(data)
-        return data.decode(r.headers.get_content_charset() or "utf-8", "replace")
+        return r.geturl(), data.decode(r.headers.get_content_charset() or "utf-8", "replace")
+
+
+ASIN = re.compile(r"/(?:dp|gp/product|gp/aw/d|d)/([A-Z0-9]{10})(?:[/?]|$)")
+
+
+def fetch(url):
+    """Scarica la pagina. I link Amazon (anche brevi a.co / amzn.eu) diventano amazon.it/dp/ASIN."""
+    final, page = _get(url)
+    if re.search(r"(^|\.)(a\.co|amzn\.(eu|to))/", url) or "amazon." in final:
+        m = ASIN.search(final) or ASIN.search(page) or re.search(r'"asin"\s*:\s*"([A-Z0-9]{10})"', page)
+        if m:
+            dom = re.search(r"amazon\.(it|de|fr|es|com|co\.uk)", final)
+            canon = f"https://www.amazon.{dom.group(1) if dom else 'it'}/dp/{m.group(1)}"
+            if canon != final:
+                final, page = _get(canon)
+    return page
 
 
 def to_float(v):
@@ -75,8 +91,16 @@ def _jsonld_prices(obj, out):
 def extract(page):
     """Ritorna (prezzo, titolo) o (None, titolo)."""
     t = re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
-    title = html.unescape(re.sub(r"\s+", " ", t.group(1))).strip()[:90] if t else ""
+    title = re.sub(r"^Amazon\.\w+(\.\w+)?\s*:\s*", "", html.unescape(re.sub(r"\s+", " ", t.group(1))).strip())[:90] if t else ""
     prices = []
+    # Amazon: il prezzo da pagare (non quello barrato né il "consigliato")
+    for pat in (r'priceToPay[^>]*>\s*<span class="a-offscreen">\s*([\d.,]+)',
+                r'apex-pricetopay-value[^>]*>\s*<span class="a-offscreen">\s*([\d.,]+)',
+                r'id="(?:corePrice|apex)[^"]*"[\s\S]{0,1500}?<span class="a-offscreen">\s*([\d.,]+)',
+                r'"priceAmount"\s*:\s*([\d.]+)'):
+        m = re.search(pat, page, re.I)
+        if m and to_float(m.group(1)):
+            return to_float(m.group(1)), title
     for block in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S | re.I):
         try:
             _jsonld_prices(json.loads(block.strip()), prices)
@@ -85,8 +109,7 @@ def extract(page):
     for pat in (r'itemprop=["\']price["\'][^>]*content=["\']([^"\']+)',
                 r'content=["\']([^"\']+)["\'][^>]*itemprop=["\']price["\']',
                 r'property=["\'](?:product:price:amount|og:price:amount)["\'][^>]*content=["\']([^"\']+)',
-                r'<span class="a-offscreen">\s*([\d.,]+)\s*(?:&nbsp;)?€',            # Amazon
-                r'"priceAmount"\s*:\s*([\d.]+)'):                                     # Amazon (JSON)
+                r'<span class="a-offscreen">\s*([\d.,]+)\s*(?:&nbsp;)?€'):            # Amazon, ultima risorsa
         prices += [to_float(x) for x in re.findall(pat, page, re.I)]
     prices = [p for p in prices if p]
     return (prices[0] if prices else None), title
