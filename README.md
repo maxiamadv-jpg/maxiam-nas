@@ -6,7 +6,7 @@ Mini-NAS domestico con intelligenza artificiale locale su **Samsung Galaxy A52s*
 - **App MAXIAM NAS** (porta 8090): stato del telefono, caricamento file, riassunti IA
 - **IA locale**: `llama.cpp` + Qwen2.5 1.5B; riassunti (`inbox_ai`) e post social con hashtag (`inbox_social`)
 - **Controllo siti**: avvisi se un sito non risponde (`~/nas/config/siti.txt`, notifiche ntfy)
-- **Prezzi**: monitoraggio prezzi dei prodotti con avvisi (calo e prezzo obiettivo)
+- **Prezzi**: storico, minimo/media/massimo, consiglio d'acquisto, coupon e offerte lampo Amazon, avvisi
 - **Sito web**: scarica, modifica e pubblica su Aruba via FTP con backup automatico e ripristino
 - **Aggiornamento automatico**: il telefono controlla questo archivio ogni ora
 

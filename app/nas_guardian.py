@@ -74,8 +74,12 @@ def prices_status():
     out = []
     for it in _jload(PRICES_FILE, []):
         x = st.get(it["url"], {})
+        h = x.get("history", [])
+        step = max(1, len(h) // 80)                       # al massimo ~80 punti per il grafico
+        spark = [p for _, p in h[::step]] + ([h[-1][1]] if h and (len(h) - 1) % step else [])
         out.append({"url": it["url"], "target": it.get("target"), "price": x.get("price"), "min": x.get("min"),
-                    "title": x.get("title", ""), "error": x.get("error", ""), "last": x.get("last", "in attesa")})
+                    "title": x.get("title", ""), "error": x.get("error", ""), "last": x.get("last", "in attesa"),
+                    "a": x.get("analysis", {}), "deals": x.get("deals", {}), "spark": spark})
     return out
 
 
@@ -246,9 +250,22 @@ async function load(){try{
  $('sites').innerHTML=s.sites.length?s.sites.map(x=>`<div class="row"><span style="min-width:0;word-break:break-all"><span class="dot ${x.ok===true?'on':x.ok===false?'':'mid'}"></span>${esc(x.url.replace(/^https?:\/\//,''))}<br><span class="sub">${x.ok===true?x.ms+' ms':x.ok===false?esc(x.error):'in attesa'} · ${esc(x.last)}</span></span><button onclick="siteDel('${encodeURIComponent(x.url)}')">✕</button></div>`).join(''):'Nessun sito: aggiungine uno qui sotto.';
  if(s.ntfy)$('ntfy').innerHTML='🔔 Avvisi sul tuo telefono: installa l\'app <b>ntfy</b> e iscriviti all\'argomento <b>'+esc(s.ntfy)+'</b>';
  const eur=v=>v!=null?v.toFixed(2).replace('.',',')+' €':'–';
- $('prezzi').innerHTML=(s.prezzi||[]).length?s.prezzi.map(p=>`<div class="row"><span style="min-width:0;word-break:break-word"><a href="${esc(p.url)}" target="_blank" style="color:var(--txt)">${esc(p.title||p.url.replace(/^https?:\/\//,'').slice(0,50))}</a><br>
-  <span class="sub">${p.error?'⚠ '+esc(p.error):'min '+eur(p.min)+(p.target?' · obiettivo '+eur(p.target):'')} · ${esc(p.last)}</span></span>
-  <span style="text-align:right;white-space:nowrap"><b style="font-size:17px;color:${p.target&&p.price&&p.price<=p.target?'var(--ok)':'var(--txt)'}">${eur(p.price)}</b><br><button onclick="priceDel('${encodeURIComponent(p.url)}')">✕</button></span></div>`).join(''):'Nessun prodotto: incolla un link qui sotto.';
+ const spk=(v,a)=>{if(!v||v.length<2)return'';const W=260,H=44,mn=Math.min(...v),mx=Math.max(...v),r=(mx-mn)||1;
+  const pts=v.map((y,i)=>(i*W/(v.length-1)).toFixed(1)+','+(H-4-(y-mn)/r*(H-8)).toFixed(1)).join(' ');
+  const ym=a&&a.median!=null?(H-4-(a.median-mn)/r*(H-8)).toFixed(1):null;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:44px;margin-top:6px">${ym?`<line x1="0" x2="${W}" y1="${ym}" y2="${ym}" stroke="#8b949e" stroke-dasharray="3 4" stroke-width="1"/>`:''}<polyline points="${pts}" fill="none" stroke="#58a6ff" stroke-width="2" stroke-linejoin="round"/></svg>`};
+ const col={ok:'var(--ok)',mid:'var(--warn)',bad:'var(--bad)',info:'var(--mut)'};
+ $('prezzi').innerHTML=(s.prezzi||[]).length?s.prezzi.map(p=>{const a=p.a||{},d=p.deals||{};
+  const badges=[d.coupon_pct?'🏷 coupon −'+d.coupon_pct+'%':'',d.coupon_eur?'🏷 coupon −'+eur(d.coupon_eur):'',a.sconto_listino?'−'+a.sconto_listino+'% sul listino':'',d.lampo?'⚡ offerta lampo':'',d.a_tempo?'⏱ offerta a tempo':'',d.evento?'🎉 evento offerte':''].filter(Boolean);
+  return `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:10px">
+  <a href="${esc(p.url)}" target="_blank" style="color:var(--txt);min-width:0;word-break:break-word">${esc(p.title||p.url.replace(/^https?:\/\//,'').slice(0,50))}</a>
+  <span style="text-align:right;white-space:nowrap"><b style="font-size:18px">${eur(p.price)}</b>${a.effective!=null&&a.effective<p.price?`<br><span style="color:var(--ok);font-size:13px">${eur(a.effective)} con coupon</span>`:''}</span></div>
+  ${p.error?`<div class="sub">⚠ ${esc(p.error)} · ${esc(p.last)}</div>`:`
+  ${a.verdict?`<div style="margin-top:6px;font-weight:600;color:${col[a.level]||'var(--txt)'}">${esc(a.verdict)}</div><div class="sub">${esc(a.why||'')}</div>`:''}
+  ${badges.length?`<div style="margin-top:4px">${badges.map(b=>`<span class="tag">${esc(b)}</span>`).join('')}</div>`:''}
+  ${spk(p.spark,a)}
+  <div class="sub">${a.min_all!=null?`min ${eur(a.min_all)} · media ${eur(a.median)} · max ${eur(a.max_all)} · ${esc(a.trend||'')} · ${a.days} gg`:''}${p.target?' · obiettivo '+eur(p.target):''} · ${esc(p.last)}</div>`}
+  <div class="btns" style="margin-top:6px"><button onclick="priceDel('${encodeURIComponent(p.url)}')">✕ Rimuovi</button></div></div>`}).join(''):'Nessun prodotto: incolla un link qui sotto.';
  const W=s.sito||{};$('sito-on').style.display=W.configured?'block':'none';if(!W.configured)$('sito-form').style.display='block';
  $('s-host').textContent=(W.user||'')+'@'+(W.host||'');$('s-dir').textContent=W.dir||'automatica';
  $('s-run').innerHTML=W.running?'⏳ '+esc(W.running)+' in corso dalle '+esc(W.started)+'…':(W.result?esc(W.result)+(W.finished?' <span class="sub">('+esc(W.finished)+')</span>':''):'');

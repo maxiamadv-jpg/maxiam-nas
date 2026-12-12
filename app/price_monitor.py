@@ -18,7 +18,9 @@ from site_monitor import notify, internet_ok
 
 ITEMS_FILE = nc.HOME / "nas/config/prezzi.json"
 STATE_FILE = nc.STATE_DIR / "prezzi_state.json"
-CHECK_EVERY = 4 * 3600
+CHECK_EVERY = 3 * 3600
+HISTORY_MAX = 3000          # ~1 anno di controlli ogni 3 ore
+DAY = 86400
 UA = ("Mozilla/5.0 (Linux; Android 14; SM-A528B) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
 
@@ -115,33 +117,123 @@ def extract(page):
     return (prices[0] if prices else None), title
 
 
+def deals(page):
+    """Segnali di offerta nella pagina (Amazon soprattutto): coupon, prezzo di listino, offerte a tempo."""
+    d = {}
+    m = re.search(r"(?:coupon|buono)[^<]{0,80}?(\d{1,2})\s*%", page, re.I)
+    if m:
+        d["coupon_pct"] = int(m.group(1))
+    else:
+        m = re.search(r"(?:coupon|buono)[^<]{0,80}?(\d+(?:,\d{2})?)\s*€", page, re.I)
+        if m:
+            d["coupon_eur"] = to_float(m.group(1))
+    m = (re.search(r'(?:Prezzo consigliato|Prezzo precedente|Prezzo di listino)[\s\S]{0,300}?<span class="a-offscreen">\s*([\d.,]+)', page, re.I)
+         or re.search(r'a-text-price[^>]*>\s*<span class="a-offscreen">\s*([\d.,]+)', page, re.I))
+    if m and to_float(m.group(1)):
+        d["list_price"] = to_float(m.group(1))
+    for key, pat in (("lampo", r"Offerta Lampo|Lightning Deal"), ("a_tempo", r"Offerta a tempo|Offerta limitata|Limited time deal"),
+                     ("evento", r"Offerta (?:Black Friday|Cyber Monday|Prime Day|Festa delle Offerte Prime)")):
+        if re.search(pat, page, re.I):
+            d[key] = True
+    if re.search(r"Attualmente non disponibile|Non disponibile\.", page, re.I):
+        d["non_disponibile"] = True
+    return d
+
+
+def _pct(vals, q):
+    v = sorted(vals)
+    i = (len(v) - 1) * q
+    lo = int(i)
+    return v[lo] + (v[min(lo + 1, len(v) - 1)] - v[lo]) * (i - lo)
+
+
+def analyze(history, price, extra):
+    """Statistiche e consiglio di acquisto. history = [[timestamp, prezzo], ...]."""
+    now = time.time()
+    eff = price
+    if extra.get("coupon_pct"):
+        eff = round(price * (1 - extra["coupon_pct"] / 100), 2)
+    elif extra.get("coupon_eur"):
+        eff = round(max(price - extra["coupon_eur"], 0), 2)
+    allv = [p for _, p in history]
+    span_days = (history[-1][0] - history[0][0]) / DAY if len(history) > 1 else 0
+    a = {"effective": eff, "points": len(allv), "days": round(span_days, 1)}
+    for label, days in (("30", 30), ("90", 90)):
+        v = [p for t, p in history if now - t <= days * DAY]
+        if v:
+            a[f"min{label}"], a[f"max{label}"], a[f"avg{label}"] = min(v), max(v), round(sum(v) / len(v), 2)
+    a["min_all"], a["max_all"] = min(allv), max(allv)
+    a["median"] = round(_pct(allv, 0.5), 2)
+    t_min = max(t for t, p in history if p == a["min_all"])
+    a["min_date"] = time.strftime("%d/%m/%Y", time.localtime(t_min))
+    week = [p for t, p in history if now - t <= 7 * DAY]
+    a["trend"] = "in calo" if len(week) > 2 and week[-1] < week[0] * 0.98 else "in salita" if len(week) > 2 and week[-1] > week[0] * 1.02 else "stabile"
+    if extra.get("list_price") and extra["list_price"] > price:
+        a["sconto_listino"] = round((1 - price / extra["list_price"]) * 100)
+
+    if len(allv) < 6 or span_days < 3:
+        a["verdict"], a["level"] = "📊 Raccolta dati", "info"
+        a["why"] = f"Storico di {a['days']} giorni: servono almeno 3 giorni per un consiglio affidabile."
+        if a.get("sconto_listino", 0) >= 20:
+            a["why"] += f" Intanto: −{a['sconto_listino']}% sul prezzo consigliato."
+    elif eff <= a["min_all"] * 1.01:
+        a["verdict"], a["level"] = "🟢 Minimo storico: compra", "ok"
+        a["why"] = f"È il prezzo più basso registrato in {a['days']:.0f} giorni."
+    elif eff <= _pct(allv, 0.2):
+        a["verdict"], a["level"] = "🟢 Ottimo prezzo", "ok"
+        a["why"] = f"Tra i prezzi più bassi del periodo (minimo {a['min_all']:.2f} € il {a['min_date']})."
+    elif eff <= a["median"]:
+        a["verdict"], a["level"] = "🟡 Prezzo nella media", "mid"
+        rel = "sotto la media" if eff < a["median"] * 0.99 else "in linea con la media"
+        a["why"] = f"Prezzo {rel} ({a['median']:.2f} €), ma il minimo è stato {a['min_all']:.2f} € il {a['min_date']}."
+    else:
+        a["verdict"], a["level"] = "🔴 Aspetta", "bad"
+        a["why"] = f"Più caro del solito: {eff - a['min_all']:.2f} € sopra il minimo ({a['min_all']:.2f} € il {a['min_date']})."
+    if extra.get("non_disponibile"):
+        a["verdict"], a["level"], a["why"] = "⚪ Non disponibile", "info", "Il prodotto risulta esaurito."
+    return a
+
+
 def check_all(items, state):
     for it in items:
         url, target = it["url"], it.get("target")
         s = state.setdefault(url, {"history": []})
         try:
             page = fetch(url)
-            if "captcha" in page.lower() and "amazon" in url:
+            if "captcha" in page.lower() and "amazon" in page.lower()[:5000]:
                 raise ValueError("Amazon ha chiesto un captcha: riprovo al prossimo giro")
             price, title = extract(page)
             if price is None:
                 raise ValueError("prezzo non trovato nella pagina")
+            extra = deals(page)
         except Exception as e:
             s.update(error=str(e)[:120], last=time.strftime("%d/%m %H:%M"))
             nc.log("prezzi", f"{url}: {e}")
             continue
+        old = s.get("analysis", {})
         prev = s.get("price")
-        s.update(price=price, title=title or s.get("title", ""), error="", last=time.strftime("%d/%m %H:%M"))
-        s["history"] = (s["history"] + [[int(time.time()), price]])[-60:]
+        s.update(price=price, title=title or s.get("title", ""), error="", last=time.strftime("%d/%m %H:%M"), deals=extra)
+        s["history"] = (s["history"] + [[int(time.time()), price]])[-HISTORY_MAX:]
         s["min"] = min(p for _, p in s["history"])
+        a = analyze(s["history"], price, extra)
+        s["analysis"] = a
         name = (title or url)[:60]
-        if target and price <= target and not s.get("target_hit"):
-            notify("🎯 Prezzo obiettivo raggiunto", f"{name}: {price:.2f} € (obiettivo {target:.2f} €)\n{url}", urgent=True)
+        eff = a["effective"]
+        coupon = f" (con coupon: {eff:.2f} €)" if eff < price else ""
+        if target and eff <= target and not s.get("target_hit"):
+            notify("🎯 Prezzo obiettivo raggiunto", f"{name}: {price:.2f} €{coupon} — obiettivo {target:.2f} €\n{url}", urgent=True)
             s["target_hit"] = True
-        elif target and price > target:
+        elif target and eff > target:
             s["target_hit"] = False
-        if prev and price < prev - 0.009:
-            notify("📉 Prezzo sceso", f"{name}: da {prev:.2f} € a {price:.2f} € (−{(prev - price) / prev * 100:.0f}%)\n{url}")
+        if a["level"] == "ok" and old.get("level") != "ok" and a["points"] >= 6:
+            notify(a["verdict"], f"{name}: {price:.2f} €{coupon}. {a['why']}\n{url}", urgent=True)
+        elif prev and price < prev * 0.97:
+            notify("📉 Prezzo sceso", f"{name}: da {prev:.2f} € a {price:.2f} € (−{(prev - price) / prev * 100:.0f}%){coupon}\n{url}")
+        if extra.get("lampo") and old.get("lampo_notified"):
+            a["lampo_notified"] = True
+        elif extra.get("lampo"):
+            notify("⚡ Offerta lampo", f"{name}: {price:.2f} € — offerta a tempo, dura poco!\n{url}", urgent=True)
+            a["lampo_notified"] = True
         time.sleep(5)          # gentile con i negozi
 
 
